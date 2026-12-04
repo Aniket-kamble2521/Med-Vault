@@ -65,7 +65,7 @@ def _hex_to_rgb_css(hex_color: str) -> str:
 
 @core_bp.before_app_request
 def enforce_role_protection():
-    if request.path == "/logout" or request.endpoint in ("auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
+    if request.path in ("/logout", "/favicon.ico") or request.endpoint in ("auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
         return
 
     is_public = False
@@ -89,8 +89,8 @@ def enforce_role_protection():
         is_doctor_route = True
 
     is_patient_route = False
-    patient_paths = ["/dashboard", "/analytics", "/ai-assistant", "/book-appointment", "/profile", "/upload", "/files/", "/health-vitals", "/generate_emergency_qr", "/emergency-test", "/health-score", "/health-trends", "/medicine-reminders", "/health-timeline", "/medical-documents", "/favorite-doctors", "/emergency-info", "/api/patient", "/patient/", "/health-goals"]
-    if any(request.path.startswith(p) for p in patient_paths):
+    patient_paths = ["/dashboard", "/analytics", "/ai-assistant", "/book-appointment", "/upload", "/files/", "/health-vitals", "/generate_emergency_qr", "/emergency-test", "/health-score", "/health-trends", "/medicine-reminders", "/health-timeline", "/medical-documents", "/favorite-doctors", "/emergency-info", "/api/patient", "/patient/", "/health-goals"]
+    if (request.path == "/profile" and request.method == "POST") or any(request.path.startswith(p) for p in patient_paths):
         is_patient_route = True
     elif request.endpoint and request.endpoint.startswith("modules."):
         is_patient_route = True
@@ -106,10 +106,15 @@ def forbidden_error(e):
     return render_template("403.html"), 403
 
 
+@core_bp.app_errorhandler(404)
+def not_found_error(e):
+    return render_template("404.html"), 404
+
+
 @core_bp.before_app_request
 def check_onboarding():
     if current_user and current_user.is_authenticated:
-        if request.path == "/logout" or request.endpoint in ("core.onboarding", "core.complete_onboarding", "auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
+        if request.path in ("/logout", "/favicon.ico") or request.endpoint in ("core.onboarding", "core.complete_onboarding", "core.favicon", "auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
             return
         
         db = get_db()
@@ -496,6 +501,32 @@ def index():
             return redirect(url_for("core.doctor_dashboard"))
         return redirect(url_for("core.dashboard"))
     return render_template("index.html")
+
+
+@core_bp.get("/favicon.ico")
+def favicon():
+    return ("", 204)
+
+
+@core_bp.get("/doctor/dashboard")
+@login_required
+def doctor_dashboard_alias():
+    return redirect(url_for("core.doctor_dashboard"))
+
+
+@core_bp.get("/patient")
+@core_bp.get("/patient/dashboard")
+@login_required
+def patient_dashboard_alias():
+    return redirect(url_for("core.dashboard"))
+
+
+@core_bp.get("/profile")
+@login_required
+def profile_redirect():
+    if _portal_role(current_user.id) == "doctor":
+        return redirect(url_for("core.doctor_profile"))
+    return redirect(url_for("core.patient_profile"))
 
 
 def _get_health_score_data(uid: int):

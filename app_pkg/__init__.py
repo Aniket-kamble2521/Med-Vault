@@ -86,6 +86,7 @@ def create_app() -> Flask:
 
     login_manager.login_view = "auth.login"
     login_manager.init_app(app)
+    app.url_map.strict_slashes = False
     app.teardown_appcontext(close_db)
 
     with app.app_context():
