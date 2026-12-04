@@ -288,9 +288,9 @@
               {% for entry in history %}
                 <tr>
                   <td style="font-weight: 600;">{{ entry.logged_at[:10] if entry.logged_at else 'Unknown' }}</td>
-                  <td>{{ "%.2f"|format(entry.water_intake) if entry.water_intake is not None else '0.00' }} L</td>
-                  <td>{{ entry.steps if entry.steps is not None else '0' }} steps</td>
-                  <td>{{ "%.1f"|format(entry.sleep_hours) if entry.sleep_hours is not None else '0.0' }} hours</td>
+                  <td>{{ "%.2f"|format(entry.water_intake) if entry.water_intake is not none else '0.00' }} L</td>
+                  <td>{{ entry.steps if entry.steps is not none else '0' }} steps</td>
+                  <td>{{ "%.1f"|format(entry.sleep_hours) if entry.sleep_hours is not none else '0.0' }} hours</td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -355,7 +355,7 @@
 
         if (response.ok) {
           const res = await response.json();
-          if (res.status === 'success' || res.status === 'duplicate') {
+          if (res.status === 'success') {
             window.location.reload();
           } else if (res.status === 'duplicate') {
             // Re-submit with update confirmation

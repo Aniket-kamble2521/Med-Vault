@@ -316,5 +316,10 @@ CREATE TABLE IF NOT EXISTS emergency_access_logs (
   FOREIGN KEY (patient_user_id) REFERENCES users(id)
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 
 

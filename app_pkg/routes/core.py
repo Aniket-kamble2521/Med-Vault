@@ -89,7 +89,7 @@ def enforce_role_protection():
         is_doctor_route = True
 
     is_patient_route = False
-    patient_paths = ["/dashboard", "/analytics", "/ai-assistant", "/book-appointment", "/profile", "/upload", "/files/", "/health-vitals", "/generate_emergency_qr", "/emergency-test", "/health-score", "/health-trends", "/medicine-reminders", "/health-timeline", "/medical-documents", "/favorite-doctors", "/emergency-info", "/api/patient", "/patient/payments", "/change-password", "/patient/appointments", "/health-goals"]
+    patient_paths = ["/dashboard", "/analytics", "/ai-assistant", "/book-appointment", "/profile", "/upload", "/files/", "/health-vitals", "/generate_emergency_qr", "/emergency-test", "/health-score", "/health-trends", "/medicine-reminders", "/health-timeline", "/medical-documents", "/favorite-doctors", "/emergency-info", "/api/patient", "/patient/", "/health-goals"]
     if any(request.path.startswith(p) for p in patient_paths):
         is_patient_route = True
     elif request.endpoint and request.endpoint.startswith("modules."):
@@ -122,10 +122,10 @@ def _portal_theme(user_id: int, username: str) -> dict:
     db = get_db()
     row = db.execute(
         """
-        SELECT portal_role, theme_accent, theme_mode, full_name, doctor_specialty
+        SELECT portal_role, theme_accent, theme_mode, full_name, doctor_specialty, blood_group
         FROM users WHERE id = ?
         """,
-        (user_id,),
+        (int(user_id),),
     ).fetchone()
     portal = (row["portal_role"] or "patient").strip().lower() if row else "patient"
     accent = _normalize_accent(row["theme_accent"] if row else "")
@@ -275,109 +275,34 @@ def _fmt_visit_time(ts: int) -> str:
     return datetime.fromtimestamp(ts).strftime("%I:%M %p")
 
 
-def _seed_demo_appointments(db, doctor_id: int) -> None:
-    c = db.execute(
-        "SELECT COUNT(*) AS c FROM doctor_appointments WHERE doctor_user_id = ?",
-        (doctor_id,),
-    ).fetchone()["c"]
-    if c > 0:
-        return
-    now = datetime.now()
-    base = int(datetime(now.year, now.month, now.day).timestamp())
-    demos = [
-        ("Sarah Johnson", "Routine Checkup", base + 10 * 3600, "waiting", 15),
-        ("Michael Chen", "Follow-up", base + 11 * 3600 + 30 * 60, "in_progress", 30),
-        ("Emily Davis", "Lab Review", base + 14 * 3600, "scheduled", 20),
-        ("Robert Wilson", "Diabetic checkup", base - 86400 * 2, "completed", 45),
-        ("Jessica Taylor", "General consultations", base - 86400 * 3, "completed", 15),
-        ("James Smith", "Cardio follow-up", base - 86400 * 8, "completed", 60),
-        ("William Jones", "Routine review", base - 86400 * 15, "completed", 30),
-    ]
-    ts = now_ts()
-    for name, reason, vts, status, dur in demos:
-        db.execute(
-            """
-            INSERT INTO doctor_appointments
-            (doctor_user_id, patient_name, reason, visit_ts, status, duration_minutes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (doctor_id, name, reason, vts, status, dur, ts),
-        )
-
-
-def _seed_demo_patients(db, doctor_id: int) -> None:
-    c = db.execute("SELECT COUNT(*) AS c FROM doctor_patients WHERE doctor_user_id = ?", (doctor_id,)).fetchone()["c"]
-    if c > 0:
-        return
-    patients = [
-        ("Sarah Johnson", "555-0101", "Frequent allergy updates requested.", now_ts() - 86400 * 5),
-        ("Michael Chen", "555-0102", "Hypertension patient, monitors BP.", now_ts() - 86400 * 10),
-        ("Emily Davis", "555-0103", "Follow-up for blood report analysis.", now_ts() - 86400 * 12),
-        ("Robert Wilson", "555-0104", "Diabetic patient, checking insulin dose.", now_ts() - 86400 * 15),
-        ("Jessica Taylor", "555-0105", "Routine checkup patient.", now_ts() - 86400 * 18),
-        ("David Miller", "555-0106", "Requires respiratory therapy advice.", now_ts() - 86400 * 20),
-        ("James Smith", "555-0107", "Referred for cardiology review.", now_ts() - 86400 * 25),
-        ("Linda Brown", "555-0108", "Follow-up on surgical recovery.", now_ts() - 86400 * 30),
-        ("William Jones", "555-0109", "General health assessment.", now_ts() - 86400 * 35),
-        ("Elizabeth Garcia", "555-0110", "Pediatric consultation follow-up.", now_ts() - 86400 * 40)
-    ]
-    for name, phone, notes, created in patients:
-        db.execute(
-            """
-            INSERT INTO doctor_patients (doctor_user_id, full_name, phone, notes, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (doctor_id, name, phone, notes, created)
-        )
-
-
-def _seed_demo_payments(db, doctor_id: int) -> None:
-    c = db.execute("SELECT COUNT(*) AS c FROM doctor_payments WHERE doctor_user_id = ?", (doctor_id,)).fetchone()["c"]
-    if c > 0:
-        return
-    
-    now = datetime.now()
-    base = int(datetime(now.year, now.month, now.day).timestamp())
-    ts = int(time.time())
-    
-    prof = db.execute("SELECT consultation_fee FROM doctor_profiles WHERE user_id = ?", (doctor_id,)).fetchone()
-    fee = prof["consultation_fee"] if prof and prof["consultation_fee"] else 150.0
-    
-    appts = db.execute("SELECT id, patient_name, visit_ts FROM doctor_appointments WHERE doctor_user_id = ?", (doctor_id,)).fetchall()
-    
-    demos = [
-        ("Sarah Johnson", 0, fee, "Paid", "UPI", "TXN90234"),
-        ("Michael Chen", -7200, fee, "Paid", "Card", "TXN90235"),
-        ("Emily Davis", -14400, fee, "Pending", "Cash", None),
-        ("Robert Wilson", -86400 * 2, fee, "Paid", "Net Banking", "TXN90212"),
-        ("Jessica Taylor", -86400 * 3, fee, "Paid", "UPI", "TXN90213"),
-        ("David Miller", -86400 * 4, fee, "Failed", "Card", "TXN90214"),
-        ("James Smith", -86400 * 8, fee, "Paid", "Cash", None),
-        ("Linda Brown", -86400 * 12, fee, "Refunded", "Card", "TXN90199"),
-        ("William Jones", -86400 * 15, fee, "Paid", "UPI", "TXN90188"),
-        ("Elizabeth Garcia", -86400 * 32, fee, "Paid", "Card", "TXN90001"),
-        ("Richard Martinez", -86400 * 45, fee, "Paid", "Net Banking", "TXN90002"),
-        ("Barbara Davis", -86400 * 60, fee, "Paid", "UPI", "TXN90003"),
-        ("Joseph Rodriguez", -86400 * 75, fee, "Paid", "Cash", None),
-        ("Susan Wilson", -86400 * 90, fee, "Paid", "Card", "TXN90004"),
-        ("Thomas Anderson", -86400 * 105, fee, "Refunded", "UPI", "TXN90005")
-    ]
-    
-    for i, (name, time_offset, p_fee, status, method, txn) in enumerate(demos):
-        vts = base + time_offset
-        appt_id = appts[i % len(appts)]["id"] if appts else None
-        db.execute(
-            """
-            INSERT INTO doctor_payments
-            (doctor_user_id, patient_name, appointment_id, visit_ts, consultation_fee, status, payment_method, transaction_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (doctor_id, name, appt_id, vts, p_fee, status, method, txn, ts)
-        )
+def _record_doctor_alert(db, doctor_id: int, alert_type: str, title: str, body: str) -> None:
+    db.execute(
+        """
+        INSERT INTO doctor_smart_alerts (doctor_user_id, alert_type, title, body, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (int(doctor_id), alert_type, title, body, now_ts()),
+    )
 
 
 def _doctor_notifications(db, doctor_id: int) -> list[str]:
     out: list[str] = []
+    for row in db.execute(
+        """
+        SELECT title, body
+        FROM doctor_smart_alerts
+        WHERE doctor_user_id = ?
+        ORDER BY created_at DESC
+        LIMIT 6
+        """,
+        (doctor_id,),
+    ).fetchall():
+        title = (row["title"] or "").strip()
+        body = (row["body"] or "").strip()
+        out.append(f"{title}: {body}" if body else title)
+    if out:
+        return out[:8]
+
     for row in db.execute(
         """
         SELECT patient_name, medicine_name, created_at
@@ -399,7 +324,7 @@ def _doctor_notifications(db, doctor_id: int) -> list[str]:
         """,
         (doctor_id,),
     ).fetchall():
-        out.append(f"New patient added: {row['full_name']}")
+        out.append(f"Patient added: {row['full_name']}")
     for row in db.execute(
         """
         SELECT patient_name, chief_complaint, created_at
@@ -412,12 +337,6 @@ def _doctor_notifications(db, doctor_id: int) -> list[str]:
     ).fetchall():
         cc = (row["chief_complaint"] or "").strip()
         out.append(f"Consultation: {row['patient_name']}" + (f" — {cc}" if cc else ""))
-    if not out:
-        return [
-            "Lab results integration coming soon.",
-            "Connect your clinic calendar in Settings.",
-            "Use Scan patient emergency QR for urgent cases.",
-        ]
     return out[:8]
 
 
@@ -508,8 +427,6 @@ def _analytics_payload(db, doctor_id: int) -> dict:
             buckets["Respiratory"] += 1
         elif t.strip():
             buckets["Other"] += 1
-    if sum(buckets.values()) == 0:
-        buckets = {"Hypertension": 12, "Diabetes": 8, "Respiratory": 6, "Other": 10}
     disease_labels = list(buckets.keys())
     disease_values = [buckets[k] for k in disease_labels]
 
@@ -526,8 +443,6 @@ def _analytics_payload(db, doctor_id: int) -> dict:
         if h in hour_list:
             idx = hour_list.index(h)
             peak_values[idx] += 1
-    if sum(peak_values) == 0:
-        peak_values = [3, 5, 4, 1, 2, 6, 4, 3, 1]
 
     # 7. Patient Retention Rate
     total_distinct = db.execute("SELECT COUNT(DISTINCT patient_name) FROM doctor_appointments WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 0
@@ -1174,8 +1089,19 @@ def dashboard():
     ]
 
     health_score_data = _get_health_score_data(uid)
+    hs_val = health_score_data["value"]
+    if hs_val >= 90:
+        health_score_grade = "A+"
+    elif hs_val >= 80:
+        health_score_grade = "A"
+    elif hs_val >= 70:
+        health_score_grade = "B"
+    elif hs_val >= 55:
+        health_score_grade = "C"
+    else:
+        health_score_grade = "D"
     health_score = {
-        "value": health_score_data["value"],
+        "value": hs_val,
         "label": health_score_data["label"]
     }
 
@@ -1298,6 +1224,7 @@ def dashboard():
         first_appt=first_appt,
         rx_list=rx_list,
         health_score=health_score,
+        health_score_grade=health_score_grade,
         recent_activities=recent_activities,
         upcoming_tasks=upcoming_tasks,
         latest_vitals=latest_vitals,
@@ -1338,13 +1265,9 @@ def doctor_dashboard():
     if _portal_role(current_user.id) != "doctor":
         return redirect(url_for("core.dashboard"))
     db = get_db()
-    _seed_demo_appointments(db, int(current_user.id))
-    _seed_demo_patients(db, int(current_user.id))
-    _seed_demo_payments(db, int(current_user.id))
-    db.commit()
 
     theme = _portal_theme(current_user.id, current_user.username)
-    uid = current_user.id
+    uid = int(current_user.id)
     t0, t1 = _today_bounds()
 
     # Clinic Overview Counts
@@ -1423,10 +1346,15 @@ def doctor_dashboard():
     ).fetchone()
     next_appt = None
     if next_appt_row:
+        pt_match = db.execute(
+            "SELECT id FROM doctor_patients WHERE doctor_user_id = ? AND LOWER(full_name) = LOWER(?) LIMIT 1",
+            (uid, next_appt_row["patient_name"]),
+        ).fetchone()
         next_appt = {
             "name": next_appt_row["patient_name"],
             "reason": next_appt_row["reason"] or "Routine Consultation",
-            "time": _fmt_visit_time(int(next_appt_row["visit_ts"]))
+            "time": _fmt_visit_time(int(next_appt_row["visit_ts"])),
+            "patient_id": pt_match["id"] if pt_match else None,
         }
 
     kpis = [
@@ -1710,10 +1638,10 @@ def doctor_profile():
                   highest_qualification, college_university, hospital_clinic, position, consultation_fee, languages_spoken,
                   working_days, consultation_hours, timezone, online_consultation, offline_consultation,
                   bio, expertise, certifications, awards
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    current_user.id, full_name, profile_photo, gender, dob, phone, email, address, city, state, country,
+                    int(current_user.id), full_name, profile_photo, gender, dob, phone, email, address, city, state, country,
                     specialty, sub_specialty, registration_number, medical_council, years_experience,
                     highest_qualification, college_university, hospital_clinic, position, consultation_fee, languages_spoken,
                     working_days, consultation_hours, timezone, online_consultation, offline_consultation,
@@ -1763,7 +1691,14 @@ def doctor_patient_new():
             INSERT INTO doctor_patients (doctor_user_id, full_name, phone, notes, created_at)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (current_user.id, full_name, phone, notes, now_ts()),
+            (int(current_user.id), full_name, phone, notes, now_ts()),
+        )
+        _record_doctor_alert(
+            db,
+            int(current_user.id),
+            "patient_added",
+            "New patient added",
+            f"{full_name} was added to your patient registry.",
         )
         db.commit()
         flash(f"Patient “{full_name}” was added to your list.")
@@ -1820,7 +1755,14 @@ def doctor_prescription_new():
         )
         db.execute(
             "INSERT INTO doctor_activity_logs (doctor_user_id, activity_type, description, created_at) VALUES (?, ?, ?, ?)",
-            (current_user.id, "prescription_add", f"Prescribed {medicine_name} to {patient_name}.", now_ts())
+            (int(current_user.id), "prescription_add", f"Prescribed {medicine_name} to {patient_name}.", now_ts())
+        )
+        _record_doctor_alert(
+            db,
+            int(current_user.id),
+            "prescription_add",
+            "Prescription recorded",
+            f"{medicine_name} prescribed for {patient_name}.",
         )
         db.commit()
         msg = f"Prescription saved for {patient_name}: {medicine_name}"
@@ -1862,7 +1804,14 @@ def doctor_consultation_new():
             (doctor_user_id, patient_name, chief_complaint, notes, status, created_at)
             VALUES (?, ?, ?, ?, 'in_progress', ?)
             """,
-            (current_user.id, patient_name, chief, notes, now_ts()),
+            (int(current_user.id), patient_name, chief, notes, now_ts()),
+        )
+        _record_doctor_alert(
+            db,
+            int(current_user.id),
+            "consultation_start",
+            "Consultation started",
+            f"Started consultation with {patient_name}" + (f" ({chief})" if chief else "."),
         )
         db.commit()
         flash(f"Consultation started for {patient_name}. You can document findings in your EHR.")
@@ -1901,7 +1850,14 @@ def doctor_appointment_new():
             (doctor_user_id, patient_name, reason, visit_ts, status, created_at)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (current_user.id, patient_name, reason, visit_ts, status, now_ts()),
+            (int(current_user.id), patient_name, reason, visit_ts, status, now_ts()),
+        )
+        _record_doctor_alert(
+            db,
+            int(current_user.id),
+            "appointment_new",
+            "Appointment scheduled",
+            f"{patient_name} scheduled on {date_s} at {time_s}.",
         )
         db.commit()
         flash(f"Appointment scheduled for {patient_name}.")
@@ -2153,6 +2109,28 @@ def doctor_ai_assistant():
     )
 
 
+@core_bp.post("/doctor/api/ai-suggest")
+@login_required
+def doctor_api_ai_suggest():
+    if _portal_role(current_user.id) != "doctor":
+        return jsonify({"error": "Forbidden"}), 403
+    data = request.get_json(silent=True) or request.form
+    symptoms = (data.get("symptoms") or "").strip()
+    age_s = str(data.get("age_years") or "").strip()
+    age_years: int | None = None
+    if age_s:
+        try:
+            age_years = max(0, min(120, int(age_s)))
+        except ValueError:
+            age_years = None
+    if len(symptoms) < 3:
+        return jsonify({"error": "Describe symptoms in at least 3 characters."}), 400
+    patient_name = (data.get("patient_name") or "").strip()
+    p_data = _get_patient_details_by_name(get_db(), patient_name) if patient_name else None
+    result = suggest_from_symptoms(symptoms, age_years, p_data)
+    return jsonify(result)
+
+
 @core_bp.route("/ai-assistant", methods=["GET", "POST"])
 @login_required
 def patient_ai_assistant():
@@ -2163,13 +2141,22 @@ def patient_ai_assistant():
     
     # Get patient's medical data for personalized AI responses
     db = get_db()
-    patient_data = db.execute(
+    raw_patient = db.execute(
         """
         SELECT full_name, blood_group, allergies, medications, conditions
         FROM users WHERE id = ?
         """,
-        (current_user.id,),
+        (int(current_user.id),),
     ).fetchone()
+    patient_data = None
+    if raw_patient:
+        patient_data = {
+            "full_name": decrypt_text(raw_patient["full_name"] or ""),
+            "blood_group": decrypt_text(raw_patient["blood_group"] or ""),
+            "allergies": decrypt_text(raw_patient["allergies"] or ""),
+            "medications": decrypt_text(raw_patient["medications"] or ""),
+            "conditions": decrypt_text(raw_patient["conditions"] or ""),
+        }
     
     # Get recent medical history
     recent_files = db.execute(
@@ -2281,14 +2268,8 @@ def book_appointment():
                         doctor_user_id = doc_user["id"]
                         break
             
-            # Fall back to first doctor user in the system if no exact match is found
-            if not doctor_user_id:
-                first_doc = db.execute("SELECT id FROM users WHERE portal_role = 'doctor' LIMIT 1").fetchone()
-                if first_doc:
-                    doctor_user_id = first_doc["id"]
-            
             if doctor_user_id:
-                patient_row = db.execute("SELECT full_name, username FROM users WHERE id = ?", (current_user.id,)).fetchone()
+                patient_row = db.execute("SELECT full_name, username FROM users WHERE id = ?", (int(current_user.id),)).fetchone()
                 try:
                     patient_name = decrypt_text(patient_row["full_name"]) or patient_row["username"]
                 except Exception:
@@ -2306,6 +2287,13 @@ def book_appointment():
                     VALUES (?, ?, ?, ?, 'scheduled', ?)
                     """,
                     (doctor_user_id, patient_name, reason, visit_ts, now_ts())
+                )
+                _record_doctor_alert(
+                    db,
+                    int(doctor_user_id),
+                    "appointment_booked",
+                    "New patient appointment booked",
+                    f"{patient_name} booked an appointment for {appointment_datetime}.",
                 )
                 
             db.commit()
@@ -2646,6 +2634,7 @@ def complete_onboarding():
             return redirect(url_for("core.onboarding"))
             
         try:
+            uid = int(current_user.id)
             # Update users table
             db.execute(
                 """
@@ -2659,12 +2648,12 @@ def complete_onboarding():
                     encrypt_text(allergies),
                     encrypt_text(current_medications),
                     encrypt_text(existing_diseases),
-                    current_user.id
+                    uid
                 )
             )
             
             # Update or insert into patient_profiles
-            row = db.execute("SELECT 1 FROM patient_profiles WHERE user_id = ?", (current_user.id,)).fetchone()
+            row = db.execute("SELECT 1 FROM patient_profiles WHERE user_id = ?", (uid,)).fetchone()
             if row:
                 db.execute(
                     """
@@ -2683,7 +2672,7 @@ def complete_onboarding():
                         existing_diseases, current_medications, allergies, previous_surgeries,
                         family_medical_history, smoking_status, alcohol_consumption, exercise_frequency,
                         sleep_duration, diet_preference, water_intake, occupation, preferred_language,
-                        preferred_consultation_mode, current_user.id
+                        preferred_consultation_mode, uid
                     )
                 )
             else:
@@ -2699,7 +2688,7 @@ def complete_onboarding():
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        current_user.id, full_name, age, gender, dob, blood_group, height, weight,
+                        uid, full_name, age, gender, dob, blood_group, height, weight,
                         phone, email, address, emergency_contact_name, emergency_contact_number,
                         existing_diseases, current_medications, allergies, previous_surgeries,
                         family_medical_history, smoking_status, alcohol_consumption, exercise_frequency,
@@ -3350,9 +3339,15 @@ def doctor_reminders_route():
             flash("Follow-up reminder set.")
             return redirect(url_for("core.doctor_reminders_route"))
             
-    reminders = db.execute("SELECT * FROM doctor_reminders WHERE doctor_user_id = ? ORDER BY remind_at ASC", (current_user.id,)).fetchall()
-    patients = db.execute("SELECT full_name FROM doctor_patients WHERE doctor_user_id = ?", (current_user.id,)).fetchall()
-    return render_template("doctor_reminders.html", theme=theme, reminders=reminders, patients=patients)
+    reminders = db.execute("SELECT * FROM doctor_reminders WHERE doctor_user_id = ? ORDER BY remind_at ASC", (int(current_user.id),)).fetchall()
+    patients = db.execute("SELECT full_name FROM doctor_patients WHERE doctor_user_id = ?", (int(current_user.id),)).fetchall()
+    return render_template(
+        "doctor_reminders.html",
+        theme=theme,
+        reminders=reminders,
+        patients=patients,
+        today=datetime.now().strftime("%Y-%m-%d"),
+    )
 
 
 @core_bp.post("/doctor/reminders/<int:reminder_id>/toggle")
@@ -3516,6 +3511,7 @@ def doctor_patients():
             "full_name": r["full_name"],
             "phone": r["phone"],
             "notes": r["notes"],
+            "risk_level": r["risk_level"] or "Low",
             "created_at": dt
         })
         
@@ -5011,63 +5007,179 @@ def health_vitals():
 # ==========================================
 
 def _generate_practice_insights(db, uid: int) -> list[dict]:
-    # Calculate stats
-    total_distinct = db.execute("SELECT COUNT(DISTINCT patient_name) FROM doctor_appointments WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 0
+    from collections import Counter
+
+    uid = int(uid)
+    pt_count = db.execute("SELECT COUNT(*) FROM doctor_patients WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 0
+    appt_distinct = db.execute("SELECT COUNT(DISTINCT patient_name) FROM doctor_appointments WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 0
+    total_patients = max(pt_count, appt_distinct)
+
     completed_tot = db.execute("SELECT COUNT(*) FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()[0] or 0
-    avg_dur = db.execute("SELECT AVG(duration_minutes) FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()[0] or 18
+    avg_dur = db.execute("SELECT AVG(duration_minutes) FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()[0]
     cancelled_tot = db.execute("SELECT COUNT(*) FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'cancelled'", (uid,)).fetchone()[0] or 0
-    total_appt = db.execute("SELECT COUNT(*) FROM doctor_appointments WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 1
-    cancellation_rate = round((cancelled_tot / total_appt) * 100, 1)
-    
-    # Most common disease from consultations
-    common_complaint = "Hypertension"
-    disease_rows = db.execute("SELECT chief_complaint FROM doctor_consultations WHERE doctor_user_id = ?", (uid,)).fetchall()
+    total_appt = db.execute("SELECT COUNT(*) FROM doctor_appointments WHERE doctor_user_id = ?", (uid,)).fetchone()[0] or 0
+    pending_rem = db.execute("SELECT COUNT(*) FROM doctor_reminders WHERE doctor_user_id = ? AND is_done = 0", (uid,)).fetchone()[0] or 0
+
+    disease_rows = db.execute("SELECT chief_complaint, diagnoses FROM doctor_consultations WHERE doctor_user_id = ?", (uid,)).fetchall()
+    common_complaint = None
     if disease_rows:
-        from collections import Counter
         words = []
         for r in disease_rows:
-            complaint = (r["chief_complaint"] or "").lower()
-            if "cough" in complaint or "sob" in complaint or "breath" in complaint or "respiratory" in complaint or "lung" in complaint or "asthma" in complaint:
-                words.append("Respiratory Infections")
-            elif "bp" in complaint or "pressure" in complaint or "hypertension" in complaint or "htn" in complaint:
+            complaint = f"{r['chief_complaint'] or ''} {r['diagnoses'] or ''}".lower()
+            if any(k in complaint for k in ("cough", "sob", "breath", "respiratory", "lung", "asthma")):
+                words.append("Respiratory Conditions")
+            elif any(k in complaint for k in ("bp", "pressure", "hypertension", "htn")):
                 words.append("Hypertension")
-            elif "diabetes" in complaint or "glucose" in complaint or "sugar" in complaint or "hba1c" in complaint:
+            elif any(k in complaint for k in ("diabetes", "glucose", "sugar", "hba1c")):
                 words.append("Diabetes Mellitus")
             elif complaint.strip():
-                words.append("General Health")
+                words.append("General Care")
         if words:
             common_complaint = Counter(words).most_common(1)[0][0]
-            
-    insights = [
-        {"title": "Patient Growth Trend", "text": "Your clinic registry has grown, showing positive patient acquisition.", "metric": f"+{total_distinct} Total Patients", "icon": "📈"},
-        {"title": "Consultation Duration", "text": f"Your average patient consultation duration is {int(avg_dur)} minutes.", "metric": f"{int(avg_dur)} min avg", "icon": "⏱️"},
-        {"title": "Common Diagnoses", "text": f"Most common patient chief complaint is related to {common_complaint}.", "metric": common_complaint, "icon": "🩺"},
-        {"title": "Cancellation Rate", "text": f"Your appointment cancellation rate is {cancellation_rate}%.", "metric": f"{cancellation_rate}% rate", "icon": "🗓️"},
-        {"title": "Follow-up Compliance", "text": "Ensure that pending follow-ups are assigned for chronic care patients.", "metric": "Action Recommended", "icon": "📝"}
-    ]
+
+    insights = []
+    if total_patients > 0:
+        insights.append({
+            "title": "Patient Growth Trend",
+            "text": f"You currently manage {total_patients} patient{'s' if total_patients != 1 else ''} across your clinic registry.",
+            "metric": f"{total_patients} Total Patients",
+            "icon": "📈",
+            "url": url_for("core.doctor_patients"),
+            "cta": "View Patients",
+        })
+    else:
+        insights.append({
+            "title": "Patient Registry",
+            "text": "No patients added yet. Add your first patient to start tracking clinical growth.",
+            "metric": "0 Patients",
+            "icon": "📈",
+            "url": url_for("core.doctor_patient_new"),
+            "cta": "Add Patient",
+        })
+
+    if completed_tot > 0 and avg_dur is not None:
+        avg_min = int(round(avg_dur))
+        insights.append({
+            "title": "Consultation Duration",
+            "text": f"Average consultation duration across {completed_tot} completed visit{'s' if completed_tot != 1 else ''} is {avg_min} minutes.",
+            "metric": f"{avg_min} min avg",
+            "icon": "⏱️",
+            "url": url_for("core.doctor_consultation_time"),
+            "cta": "Time Breakdown",
+        })
+    else:
+        insights.append({
+            "title": "Consultation Duration",
+            "text": "No completed consultations yet. Start a consultation to track average session time.",
+            "metric": "0 min avg",
+            "icon": "⏱️",
+            "url": url_for("core.doctor_consultation_workspace"),
+            "cta": "Start Consult",
+        })
+
+    if common_complaint:
+        insights.append({
+            "title": "Common Diagnoses",
+            "text": f"Most frequent clinical presentation in your consultations is {common_complaint}.",
+            "metric": common_complaint,
+            "icon": "🩺",
+            "url": url_for("core.doctor_ai_assistant"),
+            "cta": "Open AI Assistant",
+        })
+    else:
+        insights.append({
+            "title": "AI Clinical Decision Support",
+            "text": "No diagnoses logged yet. Use the AI Health Assistant for differential suggestions.",
+            "metric": "AI Ready",
+            "icon": "🩺",
+            "url": url_for("core.doctor_ai_assistant"),
+            "cta": "Open AI Assistant",
+        })
+
+    if total_appt > 0:
+        cancellation_rate = round((cancelled_tot / total_appt) * 100, 1)
+        insights.append({
+            "title": "Cancellation Rate",
+            "text": f"Your appointment cancellation rate is {cancellation_rate}% across {total_appt} booking{'s' if total_appt != 1 else ''}.",
+            "metric": f"{cancellation_rate}% rate",
+            "icon": "🗓️",
+            "url": url_for("core.doctor_appointments_all"),
+            "cta": "View Schedule",
+        })
+    else:
+        insights.append({
+            "title": "Appointment Schedule",
+            "text": "No appointments scheduled yet. Create an appointment to manage your daily queue.",
+            "metric": "0 Scheduled",
+            "icon": "🗓️",
+            "url": url_for("core.doctor_appointment_new"),
+            "cta": "Schedule Visit",
+        })
+
+    insights.append({
+        "title": "Follow-up Compliance",
+        "text": (
+            f"You have {pending_rem} pending follow-up reminder{'s' if pending_rem != 1 else ''} for patient care."
+            if pending_rem > 0
+            else "All follow-up reminders are clear. Set reminders for chronic care check-ins."
+        ),
+        "metric": f"{pending_rem} Pending",
+        "icon": "📝",
+        "url": url_for("core.doctor_reminders_route"),
+        "cta": "Manage Reminders",
+    })
     return insights
 
 
-def _get_patient_details_by_name(db, name: str) -> dict:
-    p = db.execute(
-        "SELECT id, username, email, phone, gender, dob, allergies, medications, conditions FROM users WHERE full_name = ? AND portal_role = 'patient' LIMIT 1",
-        (name,)
+def _find_patient_user_by_name(db, name: str):
+    target = (name or "").strip().lower()
+    if not target:
+        return None
+    prof = db.execute(
+        "SELECT user_id FROM patient_profiles WHERE LOWER(full_name) = ? LIMIT 1",
+        (target,),
     ).fetchone()
+    if prof:
+        u = db.execute(
+            "SELECT id, username, full_name, blood_group, allergies, medications, conditions FROM users WHERE id = ? AND portal_role = 'patient'",
+            (prof["user_id"],),
+        ).fetchone()
+        if u:
+            return u
+    for u in db.execute(
+        "SELECT id, username, full_name, blood_group, allergies, medications, conditions FROM users WHERE portal_role = 'patient'"
+    ).fetchall():
+        try:
+            dec = decrypt_text(u["full_name"] or "").strip().lower()
+        except Exception:
+            dec = (u["full_name"] or "").strip().lower()
+        if dec == target or (u["username"] or "").strip().lower() == target:
+            return u
+    return None
+
+
+def _get_patient_details_by_name(db, name: str) -> dict:
+    p = _find_patient_user_by_name(db, name)
     if p:
         p_id = p["id"]
         profile = db.execute("SELECT * FROM patient_profiles WHERE user_id = ?", (p_id,)).fetchone()
-        blood_group = profile["blood_group"] if profile else "Not Specified"
+        blood_group = (profile["blood_group"] if profile and profile["blood_group"] else "") or decrypt_text(p["blood_group"] or "") or "Not Specified"
         organ_donor = profile["organ_donor"] if (profile and "organ_donor" in profile.keys()) else "Not Specified"
-        emergency_contact = profile["emergency_contact"] if profile else "N/A"
-        
+        if profile:
+            ec_name = (profile["emergency_contact_name"] or "").strip()
+            ec_num = (profile["emergency_contact_number"] or "").strip()
+            emergency_contact = f"{ec_name} ({ec_num})".strip(" ()") if (ec_name or ec_num) else "N/A"
+        else:
+            emergency_contact = "N/A"
+
         last_appt = db.execute(
-            "SELECT visit_ts FROM doctor_appointments WHERE patient_name = ? AND status = 'completed' ORDER BY visit_ts DESC LIMIT 1",
+            "SELECT visit_ts FROM doctor_appointments WHERE LOWER(patient_name) = LOWER(?) AND status = 'completed' ORDER BY visit_ts DESC LIMIT 1",
             (name,)
         ).fetchone()
         last_visit = datetime.fromtimestamp(last_appt["visit_ts"]).strftime("%b %d, %Y") if last_appt else "No past visits"
-        
+
         files_rows = db.execute(
-            "SELECT id, filename, category, created_at FROM medical_documents WHERE user_id = ? ORDER BY created_at DESC",
+            "SELECT id, filename, category, uploaded_at FROM files WHERE user_id = ? ORDER BY uploaded_at DESC",
             (p_id,)
         ).fetchall()
         files = []
@@ -5076,16 +5188,16 @@ def _get_patient_details_by_name(db, name: str) -> dict:
                 "id": f["id"],
                 "filename": f["filename"],
                 "category": f["category"] or "Other",
-                "created_at": datetime.fromtimestamp(int(f["created_at"])).strftime("%b %d, %Y") if str(f["created_at"]).isdigit() else str(f["created_at"])
+                "created_at": datetime.fromtimestamp(int(f["uploaded_at"])).strftime("%b %d, %Y") if str(f["uploaded_at"]).isdigit() else str(f["uploaded_at"])
             })
-        
+
         consults_count = db.execute(
-            "SELECT COUNT(*) FROM doctor_consultations WHERE patient_name = ?",
+            "SELECT COUNT(*) FROM doctor_consultations WHERE LOWER(patient_name) = LOWER(?)",
             (name,)
         ).fetchone()[0]
-        
+
         presc_rows = db.execute(
-            "SELECT id, medicine_name, dosage, frequency, created_at FROM doctor_prescriptions WHERE patient_name = ? ORDER BY created_at DESC",
+            "SELECT id, medicine_name, dosage, frequency, created_at FROM doctor_prescriptions WHERE LOWER(patient_name) = LOWER(?) ORDER BY created_at DESC",
             (name,)
         ).fetchall()
         prescriptions = []
@@ -5112,17 +5224,17 @@ def _get_patient_details_by_name(db, name: str) -> dict:
                 "heart_rate": v["heart_rate"],
                 "symptoms": v["symptoms"] or "None"
             })
-        
+
         return {
             "matched": True,
             "user_id": p_id,
-            "email": p["email"],
-            "phone": p["phone"] or "N/A",
-            "gender": p["gender"] or "Not Specified",
-            "dob": p["dob"] or "N/A",
-            "allergies": p["allergies"] or "None",
-            "medications": p["medications"] or "None",
-            "conditions": p["conditions"] or "None",
+            "email": (profile["email"] if profile and profile["email"] else "N/A"),
+            "phone": (profile["phone"] if profile and profile["phone"] else "N/A"),
+            "gender": (profile["gender"] if profile and profile["gender"] else "Not Specified"),
+            "dob": (profile["dob"] if profile and profile["dob"] else "N/A"),
+            "allergies": (profile["allergies"] if profile and profile["allergies"] else "") or decrypt_text(p["allergies"] or "") or "None",
+            "medications": (profile["current_medications"] if profile and profile["current_medications"] else "") or decrypt_text(p["medications"] or "") or "None",
+            "conditions": (profile["existing_diseases"] if profile and profile["existing_diseases"] else "") or decrypt_text(p["conditions"] or "") or "None",
             "blood_group": blood_group,
             "organ_donor": organ_donor,
             "emergency_contact": emergency_contact,
@@ -5165,6 +5277,7 @@ def get_patient_slider_details(patient_db_id: int):
         
     details = _get_patient_details_by_name(db, row["full_name"])
     details["patient_db_id"] = patient_db_id
+    details["full_name"] = row["full_name"]
     details["notes"] = row["notes"] or ""
     details["risk_level"] = row["risk_level"] or "Low"
     return jsonify(details)
@@ -5196,9 +5309,10 @@ def doctor_consultation_workspace():
         return redir
     db = get_db()
     theme = _portal_theme(current_user.id, current_user.username)
-    uid = current_user.id
+    uid = int(current_user.id)
     
     patient_id = request.args.get("patient_id") # doctor_patients ID
+    patient_name_arg = (request.args.get("patient_name") or "").strip()
     selected_patient = None
     patient_data = None
     
@@ -5208,12 +5322,27 @@ def doctor_consultation_workspace():
     ).fetchall()
     
     if patient_id:
+        try:
+            pid_int = int(patient_id)
+        except (TypeError, ValueError):
+            pid_int = 0
+        if pid_int:
+            selected_patient = db.execute(
+                "SELECT * FROM doctor_patients WHERE id = ? AND doctor_user_id = ?",
+                (pid_int, uid)
+            ).fetchone()
+            if selected_patient:
+                patient_data = _get_patient_details_by_name(db, selected_patient["full_name"])
+    elif patient_name_arg:
         selected_patient = db.execute(
-            "SELECT * FROM doctor_patients WHERE id = ? AND doctor_user_id = ?",
-            (patient_id, uid)
+            "SELECT * FROM doctor_patients WHERE LOWER(full_name) = LOWER(?) AND doctor_user_id = ? LIMIT 1",
+            (patient_name_arg, uid),
         ).fetchone()
         if selected_patient:
             patient_data = _get_patient_details_by_name(db, selected_patient["full_name"])
+        else:
+            selected_patient = {"id": None, "full_name": patient_name_arg, "risk_level": "Low"}
+            patient_data = _get_patient_details_by_name(db, patient_name_arg)
             
     templates = db.execute(
         "SELECT * FROM prescription_templates WHERE doctor_user_id = ? ORDER BY template_name ASC",
@@ -5250,10 +5379,7 @@ def doctor_consultation_workspace():
         )
         
         # If there is a linked patient account, add vitals & alerts to their profile
-        p_user = db.execute(
-            "SELECT id FROM users WHERE full_name = ? AND portal_role = 'patient' LIMIT 1",
-            (p_name,)
-        ).fetchone()
+        p_user = _find_patient_user_by_name(db, p_name)
         
         if p_user:
             # Insert Vitals Log
@@ -5271,10 +5397,10 @@ def doctor_consultation_workspace():
             
             db.execute(
                 """
-                INSERT INTO vitals_logs (user_id, logged_at, bp_systolic, bp_diastolic, sugar, heart_rate, symptoms)
-                VALUES (?, ?, ?, ?, 110.0, ?, ?)
+                INSERT INTO vitals_logs (user_id, logged_at, bp_systolic, bp_diastolic, sugar, heart_rate, symptoms, created_at)
+                VALUES (?, ?, ?, ?, 110.0, ?, ?, ?)
                 """,
-                (p_user["id"], datetime.now().strftime("%Y-%m-%dT%H:%M"), systolic, diastolic, hr, complaint)
+                (p_user["id"], datetime.now().strftime("%Y-%m-%dT%H:%M"), systolic, diastolic, hr, complaint, now_ts())
             )
             
             # If prescription text provided, add to doctor_prescriptions
@@ -5307,6 +5433,13 @@ def doctor_consultation_workspace():
             "INSERT INTO doctor_activity_logs (doctor_user_id, activity_type, description, created_at) VALUES (?, ?, ?, ?)",
             (uid, "consultation_add", f"Completed consultation for {p_name}.", now_ts())
         )
+        _record_doctor_alert(
+            db,
+            uid,
+            "consultation_complete",
+            "Consultation completed",
+            f"Completed consultation for {p_name} ({complaint}).",
+        )
         db.commit()
         flash(f"Consultation completed successfully for {p_name}.")
         return redirect(url_for("core.doctor_dashboard"))
@@ -5329,17 +5462,129 @@ def doctor_notifications_list():
         return redir
     db = get_db()
     theme = _portal_theme(current_user.id, current_user.username)
-    uid = current_user.id
+    uid = int(current_user.id)
     
     if request.method == "POST":
-        # Mark all as read
+        # Mark all as read / clear
         db.execute("DELETE FROM doctor_smart_alerts WHERE doctor_user_id = ?", (uid,))
         db.commit()
         flash("All alerts dismissed.")
         return redirect(url_for("core.doctor_notifications_list"))
         
-    alerts = db.execute("SELECT * FROM doctor_smart_alerts WHERE doctor_user_id = ? ORDER BY created_at DESC", (uid,)).fetchall()
+    raw_alerts = db.execute(
+        "SELECT * FROM doctor_smart_alerts WHERE doctor_user_id = ? ORDER BY created_at DESC",
+        (uid,),
+    ).fetchall()
+    alerts = []
+    for a in raw_alerts:
+        title = (a["title"] or "").strip()
+        body = (a["body"] or "").strip()
+        msg = f"{title}: {body}" if (title and body) else (title or body or "Clinical Notification")
+        ts_val = a["created_at"]
+        created_fmt = (
+            datetime.fromtimestamp(int(ts_val)).strftime("%b %d, %Y · %I:%M %p")
+            if str(ts_val).isdigit()
+            else str(ts_val)
+        )
+        alerts.append({
+            "id": a["id"],
+            "alert_type": a["alert_type"],
+            "title": title,
+            "body": body,
+            "message": msg,
+            "created_at": created_fmt,
+        })
     return render_template("doctor_notifications.html", theme=theme, alerts=alerts)
+
+
+def _doctor_linked_patient_ids(db, doctor_uid: int) -> list[int]:
+    linked_names = {
+        (r["full_name"] or "").strip().lower()
+        for r in db.execute("SELECT full_name FROM doctor_patients WHERE doctor_user_id = ?", (doctor_uid,)).fetchall()
+        if (r["full_name"] or "").strip()
+    }
+    for r in db.execute("SELECT DISTINCT patient_name FROM doctor_appointments WHERE doctor_user_id = ?", (doctor_uid,)).fetchall():
+        if (r["patient_name"] or "").strip():
+            linked_names.add(r["patient_name"].strip().lower())
+    if not linked_names:
+        return []
+    matched_ids = set()
+    for p in db.execute("SELECT user_id, full_name FROM patient_profiles").fetchall():
+        if (p["full_name"] or "").strip().lower() in linked_names:
+            matched_ids.add(int(p["user_id"]))
+    for u in db.execute("SELECT id, username, full_name FROM users WHERE portal_role = 'patient'").fetchall():
+        try:
+            dec = decrypt_text(u["full_name"] or "").strip().lower()
+        except Exception:
+            dec = (u["full_name"] or "").strip().lower()
+        if dec in linked_names or (u["username"] or "").strip().lower() in linked_names:
+            matched_ids.add(int(u["id"]))
+    return list(matched_ids)
+
+
+def _serve_doctor_patient_file(file_id: int, as_attachment: bool):
+    db = get_db()
+    uid = int(current_user.id)
+    file_row = db.execute("SELECT user_id, filename, stored_path FROM files WHERE id = ?", (file_id,)).fetchone()
+    if not file_row:
+        abort(404)
+    patient_uid = int(file_row["user_id"])
+    linked_ids = _doctor_linked_patient_ids(db, uid)
+    has_emergency = db.execute(
+        "SELECT 1 FROM emergency_tokens WHERE user_id = ? AND expiry_time > ?",
+        (patient_uid, now_ts()),
+    ).fetchone()
+    if patient_uid not in linked_ids and not has_emergency:
+        abort(403, description="Access denied. Patient is not linked to your registry.")
+
+    stored_path = file_row["stored_path"]
+    import mimetypes
+    mimetype, _ = mimetypes.guess_type(file_row["filename"])
+    if not mimetype:
+        mimetype = "application/octet-stream"
+
+    if is_supabase_configured():
+        from flask import Response
+        try:
+            stored_name = os.path.basename(stored_path)
+            file_data = download_file_from_supabase(stored_name)
+            disp = "attachment" if as_attachment else "inline"
+            return Response(
+                file_data,
+                mimetype="application/octet-stream" if as_attachment else mimetype,
+                headers={"Content-Disposition": f"{disp}; filename={file_row['filename']}"},
+            )
+        except Exception as e:
+            abort(500, description=f"Supabase download failed: {str(e)}")
+
+    if not os.path.isabs(stored_path):
+        stored_path = os.path.join(current_app.config["UPLOAD_FOLDER"], stored_path)
+    if not os.path.exists(stored_path):
+        abort(404)
+    return send_from_directory(
+        os.path.dirname(stored_path),
+        os.path.basename(stored_path),
+        mimetype=mimetype if not as_attachment else "application/octet-stream",
+        as_attachment=as_attachment,
+    )
+
+
+@core_bp.route("/doctor/documents/<int:file_id>/preview", methods=["GET"])
+@login_required
+def doctor_preview_document(file_id: int):
+    redir = _require_doctor()
+    if redir:
+        return redir
+    return _serve_doctor_patient_file(file_id, as_attachment=False)
+
+
+@core_bp.route("/doctor/documents/<int:file_id>/download", methods=["GET"])
+@login_required
+def doctor_download_document(file_id: int):
+    redir = _require_doctor()
+    if redir:
+        return redir
+    return _serve_doctor_patient_file(file_id, as_attachment=True)
 
 
 @core_bp.route("/doctor/documents", methods=["GET"])
@@ -5350,42 +5595,41 @@ def doctor_documents_center():
         return redir
     db = get_db()
     theme = _portal_theme(current_user.id, current_user.username)
-    uid = current_user.id
+    uid = int(current_user.id)
     
     q = (request.args.get("q") or "").strip()
     category = (request.args.get("category") or "").strip()
     
-    # We load all reports for patients linked to this doctor
-    linked_names = [r["full_name"] for r in db.execute("SELECT full_name FROM doctor_patients WHERE doctor_user_id = ?", (uid,)).fetchall()]
-    
+    user_ids = _doctor_linked_patient_ids(db, uid)
     docs = []
-    if linked_names:
-        placeholders = ",".join("?" for _ in linked_names)
-        user_ids = [r["id"] for r in db.execute(f"SELECT id FROM users WHERE full_name IN ({placeholders}) AND portal_role = 'patient'", tuple(linked_names)).fetchall()]
+    if user_ids:
+        doc_placeholders = ",".join("?" for _ in user_ids)
+        sql = f"SELECT * FROM files WHERE user_id IN ({doc_placeholders})"
+        params = list(user_ids)
         
-        if user_ids:
-            doc_placeholders = ",".join("?" for _ in user_ids)
-            sql = f"SELECT * FROM medical_documents WHERE user_id IN ({doc_placeholders})"
-            params = list(user_ids)
+        if q:
+            sql += " AND filename LIKE ?"
+            params.append(f"%{q}%")
+        if category:
+            sql += " AND category = ?"
+            params.append(category)
             
-            if q:
-                sql += " AND filename LIKE ?"
-                params.append(f"%{q}%")
-            if category:
-                sql += " AND category = ?"
-                params.append(category)
-                
-            sql += " ORDER BY created_at DESC"
-            rows = db.execute(sql, tuple(params)).fetchall()
-            for r in rows:
-                owner = db.execute("SELECT full_name FROM users WHERE id = ?", (r["user_id"],)).fetchone()
-                docs.append({
-                    "id": r["id"],
-                    "filename": r["filename"],
-                    "category": r["category"] or "Other",
-                    "patient_name": owner["full_name"] if owner else "Unknown",
-                    "created_at": datetime.fromtimestamp(int(r["created_at"])).strftime("%b %d, %Y") if str(r["created_at"]).isdigit() else str(r["created_at"])
-                })
+        sql += " ORDER BY uploaded_at DESC"
+        rows = db.execute(sql, tuple(params)).fetchall()
+        for r in rows:
+            p_prof = db.execute("SELECT full_name FROM patient_profiles WHERE user_id = ?", (r["user_id"],)).fetchone()
+            if p_prof and p_prof["full_name"]:
+                owner_name = p_prof["full_name"]
+            else:
+                owner = db.execute("SELECT full_name, username FROM users WHERE id = ?", (r["user_id"],)).fetchone()
+                owner_name = (decrypt_text(owner["full_name"]) or owner["username"]) if owner else "Unknown"
+            docs.append({
+                "id": r["id"],
+                "filename": r["filename"],
+                "category": r["category"] or "Other",
+                "patient_name": owner_name,
+                "created_at": datetime.fromtimestamp(int(r["uploaded_at"])).strftime("%b %d, %Y") if str(r["uploaded_at"]).isdigit() else str(r["uploaded_at"])
+            })
                 
     categories = ["Blood Report", "X-Ray", "MRI", "CT Scan", "ECG", "Ultrasound", "Prescription", "Vaccination Record", "Discharge Summary", "Other"]
     return render_template("doctor_documents.html", theme=theme, docs=docs, q=q, category=category, categories=categories)
@@ -5567,23 +5811,26 @@ def patient_profile():
                 current_app.logger.error(f"Error updating patient profile: {e}", exc_info=True)
                 flash(f"A database error occurred: {str(e)}")
                 
-    profile = db.execute("SELECT * FROM patient_profiles WHERE user_id = ?", (current_user.id,)).fetchone()
+    profile = db.execute("SELECT * FROM patient_profiles WHERE user_id = ?", (int(current_user.id),)).fetchone()
     if not profile:
+        u_row = db.execute(
+            "SELECT full_name, blood_group, allergies, medications, conditions FROM users WHERE id = ?",
+            (int(current_user.id),),
+        ).fetchone()
         dec_name = ""
-        dec_email = ""
-        dec_phone = ""
+        dec_blood = ""
         dec_allergies = ""
         dec_meds = ""
         dec_conds = ""
-        try:
-            dec_name = decrypt_text(current_user.full_name) or ""
-            dec_email = decrypt_text(current_user.email) or ""
-            dec_phone = decrypt_text(current_user.phone) or ""
-            dec_allergies = decrypt_text(current_user.allergies) or ""
-            dec_meds = decrypt_text(current_user.medications) or ""
-            dec_conds = decrypt_text(current_user.conditions) or ""
-        except Exception:
-            pass
+        if u_row:
+            try:
+                dec_name = decrypt_text(u_row["full_name"]) or ""
+                dec_blood = decrypt_text(u_row["blood_group"]) or ""
+                dec_allergies = decrypt_text(u_row["allergies"]) or ""
+                dec_meds = decrypt_text(u_row["medications"]) or ""
+                dec_conds = decrypt_text(u_row["conditions"]) or ""
+            except Exception:
+                pass
             
         profile = {
             "full_name": dec_name or current_user.username,
@@ -5591,11 +5838,11 @@ def patient_profile():
             "age": 0,
             "gender": "Other",
             "dob": "",
-            "blood_group": "",
+            "blood_group": dec_blood,
             "height": 0.0,
             "weight": 0.0,
-            "phone": dec_phone,
-            "email": dec_email,
+            "phone": "",
+            "email": "",
             "address": "",
             "emergency_contact_name": "",
             "emergency_contact_number": "",
@@ -5629,10 +5876,16 @@ def patient_payments():
     theme = _portal_theme(current_user.id, current_user.username)
     
     patient_full_name = ""
-    try:
-        patient_full_name = decrypt_text(current_user.full_name) or ""
-    except Exception:
-        pass
+    u_row = db.execute("SELECT full_name FROM users WHERE id = ?", (int(current_user.id),)).fetchone()
+    if u_row and u_row["full_name"]:
+        try:
+            patient_full_name = decrypt_text(u_row["full_name"]) or ""
+        except Exception:
+            patient_full_name = ""
+    if not patient_full_name:
+        p_prof = db.execute("SELECT full_name FROM patient_profiles WHERE user_id = ?", (int(current_user.id),)).fetchone()
+        if p_prof and p_prof["full_name"]:
+            patient_full_name = p_prof["full_name"]
         
     payments_raw = db.execute(
         """

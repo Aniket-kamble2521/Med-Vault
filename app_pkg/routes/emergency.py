@@ -538,24 +538,29 @@ def doctor_emergency_access():
             doctor_name = doctor_row["full_name"]
             
     # Insert log
+    doc_uid = int(current_user.id)
     db.execute(
         """
         INSERT INTO emergency_access_logs (doctor_user_id, doctor_name, patient_user_id, accessed_at, reason)
         VALUES (?, ?, ?, ?, ?)
         """,
-        (current_user.id, doctor_name, row["patient_id"], now_ts(), reason),
+        (doc_uid, doctor_name, row["patient_id"], now_ts(), reason),
     )
     db.commit()
     
-    # Log audit entry in doctor activity logs
+    # Log audit entry in doctor activity logs and smart alerts
     try:
         db.execute(
             "INSERT INTO doctor_activity_logs (doctor_user_id, activity_type, description, created_at) VALUES (?, ?, ?, ?)",
-            (current_user.id, "EMERGENCY_SCAN", f"Emergency scan executed for Patient ID {row['patient_id']}. Reason: {reason}", now_ts())
+            (doc_uid, "EMERGENCY_SCAN", f"Emergency scan executed for Patient ID {row['patient_id']}. Reason: {reason}", now_ts())
+        )
+        db.execute(
+            "INSERT INTO doctor_smart_alerts (doctor_user_id, alert_type, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
+            (doc_uid, "emergency_scan", "Emergency QR scanned", f"Accessed Emergency Profile for Patient ID {row['patient_id']} ({reason}).", now_ts())
         )
         db.commit()
     except Exception:
-        pass
+        db.rollback()
         
     return jsonify({
         "success": True,

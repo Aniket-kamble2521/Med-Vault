@@ -40,7 +40,10 @@ class PgCursor:
             match = re.search(r"PRAGMA\s+TABLE_INFO\((.*?)\)", sql, re.IGNORECASE)
             if match:
                 table_name = match.group(1).strip("'\" ")
-                sql = f"SELECT column_name AS name FROM information_schema.columns WHERE table_name = '{table_name}'"
+                sql = (
+                    f"SELECT column_name AS name FROM information_schema.columns "
+                    f"WHERE table_schema = current_schema() AND table_name = '{table_name}'"
+                )
                 params = None
 
         # Intercept and translate SQLite strftime/unixepoch pattern to Postgres
@@ -51,6 +54,11 @@ class PgCursor:
             flags=re.IGNORECASE
         )
 
+        # Translate INSERT OR IGNORE to PostgreSQL ON CONFLICT DO NOTHING
+        if "INSERT OR IGNORE" in sql_stripped:
+            sql = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", sql, flags=re.IGNORECASE)
+            sql = sql.rstrip("; ") + " ON CONFLICT DO NOTHING"
+
         # Replace SQLite style '?' with PostgreSQL style '%s'
         if params is not None:
             sql = sql.replace('?', '%s')
@@ -59,19 +67,23 @@ class PgCursor:
         sql = sql.replace("AUTOINCREMENT", "")
 
         is_insert = sql_stripped.startswith("INSERT")
-        if is_insert and "RETURNING" not in sql_stripped:
-            # Append RETURNING id to get the inserted row ID for lastrowid compatibility
+        if is_insert and "RETURNING" not in sql_stripped and "ON CONFLICT DO NOTHING" not in sql.upper():
+            # Use a SAVEPOINT so tables without an `id` column don't abort the PG transaction
             sql_clean = sql.rstrip('; ')
             sql_returning = sql_clean + " RETURNING id"
             try:
+                self._cursor.execute("SAVEPOINT sp_insert_returning")
                 self._cursor.execute(sql_returning, params)
                 row = self._cursor.fetchone()
+                self._cursor.execute("RELEASE SAVEPOINT sp_insert_returning")
                 if row:
                     self._lastrowid = row[0]
                 else:
                     self._lastrowid = None
             except Exception:
-                # If RETURNING id fails, fallback to executing standard statement
+                # Rollback only to the savepoint so the outer transaction remains healthy
+                self._cursor.execute("ROLLBACK TO SAVEPOINT sp_insert_returning")
+                self._cursor.execute("RELEASE SAVEPOINT sp_insert_returning")
                 self._cursor.execute(sql, params)
                 self._lastrowid = None
             return self
@@ -172,44 +184,52 @@ def init_db() -> None:
 
 
 def _run_safe_migrations(db) -> None:
-    try:
-        schema_row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
-        if schema_row and "UNIQUE(username, portal_role)" not in schema_row["sql"] and "UNIQUE (username, portal_role)" not in schema_row["sql"]:
-            db.execute("ALTER TABLE users RENAME TO users_old")
-            db.execute("""
-                CREATE TABLE users (
-                  id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  username TEXT NOT NULL,
-                  password_hash TEXT NOT NULL,
-                  full_name TEXT NOT NULL DEFAULT '',
-                  blood_group TEXT NOT NULL DEFAULT '',
-                  allergies TEXT NOT NULL DEFAULT '',
-                  medications TEXT NOT NULL DEFAULT '',
-                  conditions TEXT NOT NULL DEFAULT '',
-                  onboarding_done INTEGER NOT NULL DEFAULT 0,
-                  portal_role TEXT NOT NULL DEFAULT 'patient',
-                  theme_accent TEXT NOT NULL DEFAULT '#3b82f6',
-                  theme_mode TEXT NOT NULL DEFAULT 'light',
-                  doctor_specialty TEXT NOT NULL DEFAULT '',
-                  doctor_phone TEXT NOT NULL DEFAULT '',
-                  doctor_clinic TEXT NOT NULL DEFAULT '',
-                  doctor_bio TEXT NOT NULL DEFAULT '',
-                  UNIQUE(username, portal_role)
-                )
-            """)
-            old_cols = [row["name"] for row in db.execute("PRAGMA table_info(users_old)").fetchall()]
-            new_cols = [
-                "id", "username", "password_hash", "full_name", "blood_group", 
-                "allergies", "medications", "conditions", "onboarding_done", 
-                "portal_role", "theme_accent", "theme_mode", "doctor_specialty", 
-                "doctor_phone", "doctor_clinic", "doctor_bio"
-            ]
-            common_cols = [c for c in new_cols if c in old_cols]
-            cols_str = ", ".join(common_cols)
-            db.execute(f"INSERT INTO users ({cols_str}) SELECT {cols_str} FROM users_old")
-            db.execute("DROP TABLE users_old")
-    except Exception:
-        pass
+    if not DATABASE_URL:
+        try:
+            schema_row = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").fetchone()
+            if schema_row and "UNIQUE(username, portal_role)" not in schema_row["sql"] and "UNIQUE (username, portal_role)" not in schema_row["sql"]:
+                db.execute("ALTER TABLE users RENAME TO users_old")
+                db.execute("""
+                    CREATE TABLE users (
+                      id INTEGER PRIMARY KEY AUTOINCREMENT,
+                      username TEXT NOT NULL,
+                      password_hash TEXT NOT NULL,
+                      full_name TEXT NOT NULL DEFAULT '',
+                      blood_group TEXT NOT NULL DEFAULT '',
+                      allergies TEXT NOT NULL DEFAULT '',
+                      medications TEXT NOT NULL DEFAULT '',
+                      conditions TEXT NOT NULL DEFAULT '',
+                      onboarding_done INTEGER NOT NULL DEFAULT 0,
+                      portal_role TEXT NOT NULL DEFAULT 'patient',
+                      theme_accent TEXT NOT NULL DEFAULT '#3b82f6',
+                      theme_mode TEXT NOT NULL DEFAULT 'light',
+                      doctor_specialty TEXT NOT NULL DEFAULT '',
+                      doctor_phone TEXT NOT NULL DEFAULT '',
+                      doctor_clinic TEXT NOT NULL DEFAULT '',
+                      doctor_bio TEXT NOT NULL DEFAULT '',
+                      UNIQUE(username, portal_role)
+                    )
+                """)
+                old_cols = [row["name"] for row in db.execute("PRAGMA table_info(users_old)").fetchall()]
+                new_cols = [
+                    "id", "username", "password_hash", "full_name", "blood_group", 
+                    "allergies", "medications", "conditions", "onboarding_done", 
+                    "portal_role", "theme_accent", "theme_mode", "doctor_specialty", 
+                    "doctor_phone", "doctor_clinic", "doctor_bio"
+                ]
+                common_cols = [c for c in new_cols if c in old_cols]
+                cols_str = ", ".join(common_cols)
+                db.execute(f"INSERT INTO users ({cols_str}) SELECT {cols_str} FROM users_old")
+                db.execute("DROP TABLE users_old")
+        except Exception:
+            db.rollback()
+
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+    """)
 
     user_cols = {row["name"] for row in db.execute("PRAGMA table_info(users)").fetchall()}
     if "onboarding_done" not in user_cols:

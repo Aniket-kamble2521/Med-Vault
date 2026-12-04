@@ -33,6 +33,9 @@
         {% if role %}
           <input type="hidden" name="role" value="{{ role }}" />
         {% endif %}
+        {% if next_url %}
+          <input type="hidden" name="next" value="{{ next_url }}" />
+        {% endif %}
         <label>
           <span class="mv-label">Username</span>
           <input class="mv-input" name="username" autocomplete="username" required />

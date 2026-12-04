@@ -234,7 +234,7 @@
           {% if patient_data and patient_data.files %}
             <div style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 150px; overflow-y: auto;">
               {% for f in patient_data.files %}
-                <a href="/doctor/emergency-preview-file/{{ f.id }}" target="_blank" style="display: flex; align-items: center; justify-content: space-between; font-size: 0.75rem; text-decoration: none; color: var(--text); padding: 0.35rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);">
+                <a href="/doctor/documents/{{ f.id }}/preview" target="_blank" style="display: flex; align-items: center; justify-content: space-between; font-size: 0.75rem; text-decoration: none; color: var(--text); padding: 0.35rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);">
                   <span style="text-overflow: ellipsis; overflow: hidden; white-space: nowrap; max-width: 140px;">📄 {{ f.filename }}</span>
                   <span style="font-size: 0.65rem; background: rgba(59, 130, 246, 0.15); color: var(--accent); padding: 0.1rem 0.3rem; border-radius: 3px;">{{ f.category }}</span>
                 </a>
@@ -265,15 +265,28 @@
       const q = complaintInput.value.trim();
       if (q.length > 3) {
         aiBox.innerHTML = '<span style="color: var(--text-muted); font-style: italic;">Synthesizing clinical insights...</span>';
-        fetch('/doctor/ai-assistant', {
+        fetch('/doctor/api/ai-suggest', {
           method: 'POST',
-          headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-          body: 'symptoms=' + encodeURIComponent(q) + '&age_years=' + encodeURIComponent('35')
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            symptoms: q,
+            patient_name: {{ (selected_patient.full_name if selected_patient else '') | tojson }}
+          })
         })
-        .then(res => res.text())
-        .then(html => {
-          aiBox.innerHTML = '<div style="color: #8b5cf6; font-weight: 600;">Suggested Diagnosis Strategy:</div>' + 
-            '<div style="margin-top: 0.2rem; color: var(--text);">' + q + ' symptom pattern indicates potential diagnosis. Correlate with historical reports.</div>';
+        .then(res => res.json())
+        .then(data => {
+          if (data.error) {
+            aiBox.innerHTML = '<div style="color: var(--text-muted);">' + data.error + '</div>';
+            return;
+          }
+          const dxList = (data.diagnoses || []).slice(0, 3).map(d => '<li>' + d + '</li>').join('');
+          const testList = (data.tests || []).slice(0, 3).map(t => '<li>' + t + '</li>').join('');
+          aiBox.innerHTML =
+            (data.personalized_note ? '<div style="color: #b91c1c; font-weight: 600; margin-bottom: 0.35rem;">' + data.personalized_note + '</div>' : '') +
+            '<div style="color: #8b5cf6; font-weight: 700;">Possible Differentials:</div>' +
+            '<ul style="margin: 0.2rem 0 0.45rem 1rem; padding: 0;">' + dxList + '</ul>' +
+            '<div style="color: #8b5cf6; font-weight: 700;">Suggested Tests:</div>' +
+            '<ul style="margin: 0.2rem 0 0 1rem; padding: 0;">' + testList + '</ul>';
         })
         .catch(() => {
           aiBox.innerHTML = '<div style="color: var(--text-muted);">Correlate symptoms with patient timeline records.</div>';

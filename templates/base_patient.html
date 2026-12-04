@@ -767,6 +767,9 @@
           }
         }
         
+        if (window.location.pathname === '/onboarding') {
+          return;
+        }
         checkReminders();
         setInterval(checkReminders, 12000);
       })();

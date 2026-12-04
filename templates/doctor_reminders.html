@@ -34,7 +34,7 @@
         {% else %}
           <ul style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 1rem;">
             {% for r in reminders %}
-              {% set is_expired = r.remind_at < datetime.now().strftime("%Y-%m-%d") %}
+              {% set is_expired = r.remind_at < today %}
               <li class="reminder-item-card" data-status="{% if r.is_done %}completed{% else %}pending{% endif %}" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 1rem; gap: 1rem; flex-wrap: wrap;">
                 <div style="display: flex; gap: 0.75rem; align-items: start;">
                   <span style="font-size: 1.5rem; background: {% if r.is_done %}rgba(16, 185, 129, 0.1){% else %}rgba(59, 130, 246, 0.1){% endif %}; padding: 0.5rem; border-radius: 8px; color: {% if r.is_done %}#10b981{% else %}var(--accent){% endif %};">
