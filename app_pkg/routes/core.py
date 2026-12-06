@@ -2454,10 +2454,18 @@ def onboarding():
     )
 
 
-@core_bp.post("/onboarding/complete")
+@core_bp.route("/onboarding/complete", methods=["GET", "POST"])
 @login_required
 def complete_onboarding():
     db = get_db()
+    if request.method == "GET":
+        row = db.execute("SELECT onboarding_done, portal_role FROM users WHERE id = ?", (int(current_user.id),)).fetchone()
+        if row and row["onboarding_done"]:
+            if (row["portal_role"] or "").strip().lower() == "doctor":
+                return redirect(url_for("core.doctor_dashboard"))
+            return redirect(url_for("core.dashboard"))
+        return redirect(url_for("core.onboarding"))
+
     role = _portal_role(current_user.id)
     
     if role == "doctor":

@@ -150,7 +150,7 @@ def login():
         if not matched_row["onboarding_done"]:
             return redirect(url_for("core.onboarding"))
 
-        if _is_safe_next(next_url):
+        if _is_safe_next(next_url) and next_url.split("?", 1)[0].rstrip("/") != "/onboarding/complete":
             if db_role == "doctor" and next_url.startswith("/doctor"):
                 return redirect(next_url)
             if db_role == "patient" and not next_url.startswith("/doctor"):
