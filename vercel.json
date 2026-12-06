@@ -1,7 +1,7 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api/index).*)",
+      "source": "/(.*)",
       "destination": "/api/index?__vpath=/$1"
     }
   ]
