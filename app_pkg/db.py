@@ -1,10 +1,42 @@
 import os
 import re
 import sqlite3
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from flask import current_app, g
 
+
+def _resolve_database_url() -> str | None:
+    """Resolve PostgreSQL connection URI from common Vercel/Supabase env vars."""
+    for key in (
+        "DATABASE_URL",
+        "POSTGRES_URL_NON_POOLING",
+        "POSTGRES_URL",
+        "POSTGRES_PRISMA_URL",
+        "SUPABASE_DB_URL",
+    ):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            if val.startswith("postgres://"):
+                val = "postgresql://" + val[len("postgres://"):]
+            try:
+                parts = urlsplit(val)
+                # Strip Prisma/Supabase wrapper query params rejected by psycopg2
+                allowed = [(k, v) for k, v in parse_qsl(parts.query) if k.lower() not in ("pgbouncer", "supa", "connection_limit")]
+                if "supabase." in (parts.hostname or "").lower() and not any(k.lower() == "sslmode" for k, _ in allowed):
+                    allowed.append(("sslmode", "require"))
+                val = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(allowed), parts.fragment))
+            except Exception:
+                pass
+            return val
+    return None
+
+
 # Detect if we should use PostgreSQL (via Supabase) or fallback to SQLite
-DATABASE_URL = os.environ.get("DATABASE_URL")
+DATABASE_URL = _resolve_database_url()
+
+
+def is_postgres_active() -> bool:
+    return bool(DATABASE_URL)
 
 
 class PgRow:
@@ -26,6 +58,15 @@ class PgRow:
 
     def get(self, key, default=None):
         return self._dict.get(key, default)
+
+    def __iter__(self):
+        return iter(self._row)
+
+    def __len__(self):
+        return len(self._row)
+
+    def __contains__(self, key):
+        return key in self._dict
 
 
 class PgCursor:

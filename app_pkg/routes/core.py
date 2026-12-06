@@ -8,7 +8,7 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
-from app_pkg.db import get_db
+from app_pkg.db import get_db, is_postgres_active
 from app_pkg.services.doctor_ai import suggest_from_symptoms
 from app_pkg.services.files import ai_categorize_medical_file
 from app_pkg.services.ocr import extract_text_with_tesseract
@@ -65,11 +65,11 @@ def _hex_to_rgb_css(hex_color: str) -> str:
 
 @core_bp.before_app_request
 def enforce_role_protection():
-    if request.path in ("/logout", "/favicon.ico") or request.endpoint in ("auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
+    if request.path in ("/logout", "/favicon.ico", "/health/db") or request.endpoint in ("auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
         return
 
     is_public = False
-    if request.endpoint in ("core.index", "auth.login", "auth.register"):
+    if request.endpoint in ("core.index", "core.health_db", "auth.login", "auth.register"):
         is_public = True
     elif request.path.startswith("/emergency/") or request.path.startswith("/qr/"):
         is_public = True
@@ -114,7 +114,7 @@ def not_found_error(e):
 @core_bp.before_app_request
 def check_onboarding():
     if current_user and current_user.is_authenticated:
-        if request.path in ("/logout", "/favicon.ico") or request.endpoint in ("core.onboarding", "core.complete_onboarding", "core.favicon", "auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
+        if request.path in ("/logout", "/favicon.ico", "/health/db") or request.endpoint in ("core.onboarding", "core.complete_onboarding", "core.favicon", "core.health_db", "auth.logout", "static") or (request.endpoint and request.endpoint.startswith("static")):
             return
         
         db = get_db()
@@ -457,7 +457,7 @@ def _analytics_payload(db, doctor_id: int) -> dict:
             SELECT patient_name FROM doctor_appointments
             WHERE doctor_user_id = ?
             GROUP BY patient_name HAVING COUNT(*) > 1
-        )
+        ) AS returning_patients
         """,
         (uid,)
     ).fetchone()[0] or 0
@@ -506,6 +506,17 @@ def index():
 @core_bp.get("/favicon.ico")
 def favicon():
     return ("", 204)
+
+
+@core_bp.get("/health/db")
+def health_db():
+    return jsonify(
+        {
+            "backend": "postgres" if is_postgres_active() else "sqlite",
+            "persistent": bool(is_postgres_active() or os.environ.get("VERCEL", "0") != "1"),
+            "vercel": os.environ.get("VERCEL", "0") == "1",
+        }
+    )
 
 
 @core_bp.get("/doctor/dashboard")
@@ -3772,23 +3783,23 @@ def doctor_consultation_time():
     uid = int(current_user.id)
     
     avg_row = db.execute("SELECT AVG(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()
-    avg_duration = round(avg_row["val"], 1) if avg_row and avg_row["val"] else 0.0
+    avg_duration = round(float(avg_row["val"]), 1) if avg_row and avg_row["val"] is not None else 0.0
     
     max_row = db.execute("SELECT MAX(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()
-    max_duration = max_row["val"] if max_row and max_row["val"] else 0
+    max_duration = int(max_row["val"]) if max_row and max_row["val"] is not None else 0
     
     min_row = db.execute("SELECT MIN(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed'", (uid,)).fetchone()
-    min_duration = min_row["val"] if min_row and min_row["val"] else 0
+    min_duration = int(min_row["val"]) if min_row and min_row["val"] is not None else 0
     
     now = datetime.now()
     today_start = int(datetime(now.year, now.month, now.day).timestamp())
     week_start = int((datetime(now.year, now.month, now.day) - timedelta(days=now.weekday())).timestamp())
     
     today_row = db.execute("SELECT SUM(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed' AND visit_ts >= ?", (uid, today_start)).fetchone()
-    today_time = today_row["val"] if today_row and today_row["val"] else 0
+    today_time = int(today_row["val"]) if today_row and today_row["val"] is not None else 0
     
     week_row = db.execute("SELECT SUM(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed' AND visit_ts >= ?", (uid, week_start)).fetchone()
-    weekly_avg = round((week_row["val"] or 0) / 7.0, 1)
+    weekly_avg = round(float(week_row["val"] or 0) / 7.0, 1)
     
     chart_labels = []
     chart_data = []
@@ -3799,7 +3810,7 @@ def doctor_consultation_time():
         
         day_row = db.execute("SELECT AVG(duration_minutes) AS val FROM doctor_appointments WHERE doctor_user_id = ? AND status = 'completed' AND visit_ts >= ? AND visit_ts < ?", (uid, d_start, d_end)).fetchone()
         chart_labels.append(day_date.strftime("%a"))
-        chart_data.append(round(day_row["val"], 1) if day_row and day_row["val"] else 0.0)
+        chart_data.append(round(float(day_row["val"]), 1) if day_row and day_row["val"] is not None else 0.0)
         
     return render_template(
         "doctor_consultation_time.html",
@@ -3835,7 +3846,7 @@ def doctor_monthly_patients():
             SELECT patient_name FROM doctor_appointments
             WHERE doctor_user_id = ? AND visit_ts >= ?
             GROUP BY patient_name HAVING COUNT(*) > 1
-        )
+        ) AS returning_patients
         """,
         (uid, month_start)
     ).fetchone()[0]
